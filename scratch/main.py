@@ -66,6 +66,7 @@ def compute_shadow_aware_route_report(
 
     display_area = LineString([start_point, end_point]).buffer(800.0)
     return {
+        "shadow_time":       shadow_time,
         "fastest_route":     fastest,
         "shaded_route":      shaded,
         "fastest_shade_pct": route_shade_pct(fastest, grid, transform),
@@ -107,18 +108,7 @@ def main() -> None:
     )
     print(f"=> routing + shadows: {time.perf_counter() - t1:.2f}s")
 
-    fig, ax = plot_shadow_route_report(report)
-    fastest, shaded = report["fastest_route"], report["shaded_route"]
-    stats = [
-        f"Shadow time: {shadow_time.strftime('%Y-%m-%d %H:%M %Z')}",
-        f"Fastest route: {fastest['route_length_m']:.1f} m  |  {len(fastest['route_nodes'])} nodes  |  {report['fastest_shade_pct']:.1f}% shade",
-        f"Shade-aware route: {shaded['route_length_m']:.1f} m  |  {len(shaded['route_nodes'])} nodes  |  {report['shaded_shade_pct']:.1f}% shade",
-    ]
-    ax.text(
-        0.01, 0.01, "\n\n".join(stats),
-        transform=ax.transAxes, fontsize=9, verticalalignment="bottom",
-        bbox=dict(boxstyle="round,pad=0.4", facecolor="white", alpha=0.8, edgecolor="none"),
-    )
+    plot_shadow_route_report(report)
     plt.show()
 
 

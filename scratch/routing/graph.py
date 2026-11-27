@@ -6,6 +6,8 @@ from pathlib import Path
 
 import geopandas as gpd
 import networkx as nx
+import numpy as np
+import pandas as pd
 from shapely.geometry import LineString, Point
 
 from .config import NETWORK_NAME, WALKING_PATHS_DIR
@@ -30,6 +32,14 @@ def load_graph_bundle(
     with paths["index"].open("rb") as f:
         routing_index = pickle.load(f)
     edges_gdf = gpd.read_parquet(paths["edges"])
+
+    # optional: node ground elevations, built once by data/build_node_elevations.py
+    elevations_path = base_dir / f"{network_name}-node-elevations.parquet"
+    if elevations_path.exists():
+        elevations = pd.read_parquet(elevations_path)
+        nx.set_node_attributes(graph, dict(zip(elevations["node"], elevations["elevation_m"])), "elevation")
+    else:
+        print(f"No node elevations at {elevations_path}; run data/build_node_elevations.py to add them")
 
     return graph, edges_gdf, routing_index
 
@@ -110,13 +120,26 @@ def compute_shortest_route(
         key, attrs = min(subgraph[u][v].items(), key=lambda item: item[1][weight_field])
         route_edges.append({"length_m": float(attrs["length"]), "geometry": edge_lookup.get((u, v, key))})
 
+    gain_m, loss_m = _elevation_change(graph, route_nodes)
     return {
-        "start_point":    start_point,
-        "end_point":      end_point,
-        "route_nodes":    route_nodes,
-        "route_edges":    route_edges,
-        "route_length_m": sum(e["length_m"] for e in route_edges),
+        "start_point":      start_point,
+        "end_point":        end_point,
+        "route_nodes":      route_nodes,
+        "route_edges":      route_edges,
+        "route_length_m":   sum(e["length_m"] for e in route_edges),
+        "elevation_gain_m": gain_m,
+        "elevation_loss_m": loss_m,
     }
+
+
+def _elevation_change(graph: nx.MultiDiGraph, route_nodes: list) -> tuple[float | None, float | None]:
+    """Total metres climbed and descended along the route (None if elevations weren't loaded)."""
+    z = np.array([graph.nodes[n].get("elevation", np.nan) for n in route_nodes], dtype=float)
+    z = z[np.isfinite(z)]  # skip the few nodes with no nearby ground point
+    if len(z) < 2:
+        return None, None
+    steps = np.diff(z)
+    return float(steps[steps > 0].sum()), float(-steps[steps < 0].sum())
 
 
 def _straight_line_distance(graph: nx.MultiDiGraph, target):

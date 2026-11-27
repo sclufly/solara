@@ -4,6 +4,10 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.collections import LineCollection
 from matplotlib.colors import ListedColormap
+from matplotlib.lines import Line2D
+
+FASTEST_COLOUR = "#f97316"  # orange
+SHADED_COLOUR  = "#0891b2"  # blue
 
 
 def plot_shadow_route_report(report: dict) -> tuple[plt.Figure, plt.Axes]:
@@ -24,17 +28,36 @@ def plot_shadow_route_report(report: dict) -> tuple[plt.Figure, plt.Axes]:
     if not report["buildings_gdf"].empty:
         report["buildings_gdf"].plot(ax=ax, color="#c7c7c7", edgecolor="none", alpha=0.9, zorder=3)
 
-    ax.add_collection(LineCollection(_segments(fastest), linewidths=2.0, colors="#f97316", alpha=0.8,  zorder=4))
-    ax.add_collection(LineCollection(_segments(shaded),  linewidths=3.0, colors="#0891b2", alpha=0.95, zorder=5))
+    ax.add_collection(LineCollection(_segments(fastest), linewidths=2.0, colors=FASTEST_COLOUR, alpha=0.8,  zorder=4))
+    ax.add_collection(LineCollection(_segments(shaded),  linewidths=3.0, colors=SHADED_COLOUR,  alpha=0.95, zorder=5))
     ax.scatter([fastest["start_point"].x], [fastest["start_point"].y], s=55, zorder=6, label="start", color="#44ce1b")
     ax.scatter([fastest["end_point"].x],   [fastest["end_point"].y],   s=55, zorder=6, label="end",   color="#e51f1f")
 
     ax.autoscale()
     ax.set_aspect("equal", adjustable="box")
     ax.set_axis_off()
-    ax.legend(loc="upper right")
+    ax.add_artist(ax.legend(loc="upper right"))  # start/end markers
+
+    # route summaries, each with a line in its route's colour
+    ax.legend(
+        handles=[Line2D([], [], color=FASTEST_COLOUR, lw=2.0), Line2D([], [], color=SHADED_COLOUR, lw=3.0)],
+        labels=[
+            _summary("Fastest route", fastest, report["fastest_shade_pct"]),
+            _summary("Shade-aware route", shaded, report["shaded_shade_pct"]),
+        ],
+        title=f"Shadow time: {report['shadow_time'].strftime('%Y-%m-%d %H:%M %Z')}",
+        loc="lower left", fontsize=9, title_fontsize=9, alignment="left", labelspacing=1.0,
+        framealpha=0.8, edgecolor="none",
+    )
     ax.set_title(f"Fastest: {fastest['route_length_m']:.1f} m  |  Shade-aware: {shaded['route_length_m']:.1f} m")
     return fig, ax
+
+
+def _summary(name: str, route: dict, shade_pct: float) -> str:
+    text = f"{name}: {route['route_length_m']:.1f} m  |  {len(route['route_nodes'])} nodes  |  {shade_pct:.1f}% shade"
+    if route["elevation_gain_m"] is not None:
+        text += f"  |  +{route['elevation_gain_m']:.0f} m / -{route['elevation_loss_m']:.0f} m elevation"
+    return text
 
 
 def _segments(route: dict) -> list[np.ndarray]:
