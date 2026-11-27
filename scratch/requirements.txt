@@ -1,0 +1,12 @@
+geopandas>=0.13.0
+matplotlib>=3.8.0
+networkx>=3.0
+numpy>=1.24.0
+pandas>=2.0.0
+pyarrow>=14.0.0
+pybdshadow>=0.3.0
+rasterio>=1.3.0
+scipy>=1.11.0
+shapely>=2.0.0
+# only for data/fetch_osm_data.py
+osmnx>=2.0.0
