@@ -1,5 +1,3 @@
 __pycache__/
-__init__.py
-
 data/*
 !data/*.py

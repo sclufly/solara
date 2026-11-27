@@ -1,295 +1,124 @@
 """Graph loading, subgraph construction, and A* path finding."""
 
+import math
 import pickle
 from pathlib import Path
-from typing import Any, Callable
 
 import geopandas as gpd
 import networkx as nx
-import numpy as np
 from shapely.geometry import LineString, Point
 
-from .config import DEFAULT_NETWORK_NAME, DEFAULT_WALKING_PATHS_DIR
+from .config import NETWORK_NAME, WALKING_PATHS_DIR
 
-
-# ---------------------------------------------------------------------------
-# File path helpers
-# ---------------------------------------------------------------------------
-
-def _graph_pickle_path(network_name: str, base_dir: str | Path) -> Path:
-    return Path(base_dir) / f"{network_name}-walking-paths.pkl"
-
-
-def _nodes_parquet_path(network_name: str, base_dir: str | Path) -> Path:
-    return Path(base_dir) / f"{network_name}-nodes.parquet"
-
-
-def _edges_parquet_path(network_name: str, base_dir: str | Path) -> Path:
-    return Path(base_dir) / f"{network_name}-edges.parquet"
-
-
-def _routing_index_path(network_name: str, base_dir: str | Path) -> Path:
-    return Path(base_dir) / f"{network_name}-routing-index.pkl"
-
-
-def _load_pickle(path: Path) -> object:
-    with path.open("rb") as handle:
-        return pickle.load(handle)
-
-
-# ---------------------------------------------------------------------------
-# Bundle loading
-# ---------------------------------------------------------------------------
 
 def load_graph_bundle(
-    network_name: str = DEFAULT_NETWORK_NAME,
-    base_dir: str | Path = DEFAULT_WALKING_PATHS_DIR,
-) -> tuple[nx.MultiDiGraph, gpd.GeoDataFrame, gpd.GeoDataFrame, dict[str, object], dict[str, Any]]:
-    """Load the Toronto routing bundle from pickle/Parquet files."""
+    network_name: str = NETWORK_NAME,
+    base_dir: Path = WALKING_PATHS_DIR,
+) -> tuple[nx.MultiDiGraph, gpd.GeoDataFrame, dict]:
+    """Load (graph, edges_gdf, routing_index) from the pickle/parquet bundle."""
     paths = {
-        "graph":   _graph_pickle_path(network_name, base_dir),
-        "nodes":   _nodes_parquet_path(network_name, base_dir),
-        "edges":   _edges_parquet_path(network_name, base_dir),
-        "index":   _routing_index_path(network_name, base_dir),
+        "graph": base_dir / f"{network_name}-walking-paths.pkl",
+        "edges": base_dir / f"{network_name}-edges.parquet",
+        "index": base_dir / f"{network_name}-routing-index.pkl",
     }
-
     missing = [str(p) for p in paths.values() if not p.exists()]
     if missing:
         raise FileNotFoundError(f"Missing cached routing files: {', '.join(missing)}")
 
-    graph         = _load_pickle(paths["graph"])
-    nodes_gdf     = gpd.read_parquet(paths["nodes"])
-    edges_gdf     = gpd.read_parquet(paths["edges"])
-    routing_index = _load_pickle(paths["index"])
+    with paths["graph"].open("rb") as f:
+        graph = pickle.load(f)
+    with paths["index"].open("rb") as f:
+        routing_index = pickle.load(f)
+    edges_gdf = gpd.read_parquet(paths["edges"])
 
-    if nodes_gdf.empty or edges_gdf.empty:
-        raise ValueError("Cached GeoDataFrame layers are empty")
-    if nodes_gdf.crs is None or edges_gdf.crs is None:
-        raise ValueError("Cached node/edge layers are missing CRS")
-
-    metadata = {
-        "network_name":       network_name,
-        "crs":                str(edges_gdf.crs),
-        "weight_field":       "length_m" if "length_m" in edges_gdf.columns else "length",
-        "bundle_format":      "pickle+parquet",
-        **{k: str(v) for k, v in paths.items()},
-    }
-    return graph, nodes_gdf, edges_gdf, metadata, routing_index
+    return graph, edges_gdf, routing_index
 
 
-# ---------------------------------------------------------------------------
-# Node / edge utilities
-# ---------------------------------------------------------------------------
-
-def nearest_node(
-    graph: nx.Graph,
-    nodes_gdf: gpd.GeoDataFrame,
-    point: Point,
-    routing_index: dict[str, Any] | None = None,
-) -> object:
-    if nodes_gdf.empty:
-        raise ValueError("Cannot snap to a node in an empty graph")
-
-    if routing_index is not None:
-        _, index = routing_index["node_tree"].query([point.x, point.y], k=1)
-        return routing_index["node_ids"][int(index)]
-
-    if "osmid" not in nodes_gdf.columns:
-        raise ValueError("nodes layer must contain an 'osmid' column")
-
-    return int(nodes_gdf.loc[nodes_gdf.geometry.distance(point).idxmin(), "osmid"])
+def to_network_point(lon_lat: tuple[float, float], crs) -> Point:
+    """Convert a (lon, lat) pair into a Point in the network's CRS."""
+    return gpd.GeoSeries([Point(lon_lat)], crs="EPSG:4326").to_crs(crs).iloc[0]
 
 
-def _coerce_point(
-    coordinate: tuple[float, float] | list[float] | Point,
-    input_crs: str,
-    output_crs: str,
-) -> Point:
-    point = coordinate if isinstance(coordinate, Point) else Point(float(coordinate[0]), float(coordinate[1]))
-    if input_crs == output_crs:
-        return point
-    return gpd.GeoSeries([point], crs=input_crs).to_crs(output_crs).iloc[0]
-
-
-def _best_edge_choice(
-    edge_data: dict[object, dict[str, object]],
-    weight_field: str,
-    edge_lookup: dict[tuple[object, object, object], object] | None = None,
-    u: object | None = None,
-    v: object | None = None,
-) -> tuple[object, dict[str, object], object, float, float]:
-    """
-    Pick the cheapest of the parallel edges between u and v (a MultiDiGraph can have several).
-    Returns (key, attrs, geometry, physical_length_m, cost).
-    """
-    best_key, best_attrs, best_geom, best_cost = None, None, None, float("inf")
-
-    for key, attrs in edge_data.items():
-        geom = None if edge_lookup is None else edge_lookup.get((u, v, key))
-        cost = float(attrs.get(weight_field, attrs.get("length", float("inf"))))
-        if cost < best_cost:
-            best_key, best_attrs, best_geom, best_cost = key, attrs, geom, cost
-
-    if best_key is None:
-        raise ValueError("No usable edge exists between the requested nodes")
-
-    physical_length = float(best_attrs.get("length", best_attrs.get(weight_field, 0.0)))
-    return best_key, best_attrs, best_geom, physical_length, best_cost
-
-
-# ---------------------------------------------------------------------------
-# Subgraph construction
-# ---------------------------------------------------------------------------
-
-def _subgraph_within(
-    graph: nx.Graph,
-    edges_gdf: gpd.GeoDataFrame,
-    routing_index: dict[str, Any],
-    area: object,
-) -> tuple[nx.MultiDiGraph, dict[tuple[object, object, object], object]]:
-    """
-    Return the subgraph of edges whose bounding boxes hit `area`, plus a
-    (u, v, key) -> geometry lookup (stored in both directions) for those edges.
-    """
-    candidate_idx = list(routing_index["edge_sindex"].query(area))
-    if not candidate_idx:
-        return graph.copy(), {}
-
-    route_edges: list[tuple] = []
-    edge_lookup: dict        = {}
-
-    for row in edges_gdf.iloc[candidate_idx].itertuples():
-        route_edges.append((row.u, row.v, row.key))
-        edge_lookup[(row.u, row.v, row.key)] = row.geometry
-        edge_lookup[(row.v, row.u, row.key)] = row.geometry
-
-    return graph.edge_subgraph(route_edges).copy(), edge_lookup
-
-
-def build_route_subgraph(
-    graph: nx.Graph,
-    edges_gdf: gpd.GeoDataFrame,
-    routing_index: dict[str, Any],
-    start_point: Point,
-    end_point: Point,
-    buffer_m: float,
-) -> tuple[nx.MultiDiGraph, dict[tuple[object, object, object], object]]:
-    """Subgraph restricted to a straight-line corridor between start and end."""
-    corridor = LineString([start_point, end_point]).buffer(buffer_m)
-    return _subgraph_within(graph, edges_gdf, routing_index, corridor)
-
-
-def build_narrow_corridor_subgraph(
-    graph: nx.Graph,
+def subgraph_within(
+    graph: nx.MultiDiGraph,
     edges_gdf: gpd.GeoDataFrame,
     routing_index: dict,
-    fastest_route: dict,
-    narrow_buffer_m: float = 100.0,
+    area,
 ) -> tuple[nx.MultiDiGraph, dict]:
-    """Subgraph restricted to a narrow corridor around an existing route."""
-    route_geometries = [e["geometry"] for e in fastest_route["route_edges"] if e.get("geometry") is not None]
-    if not route_geometries:
-        return graph.copy(), {}
+    """Subgraph of edges whose bounding boxes hit `area`, plus a (u, v, key) -> geometry lookup."""
+    rows = edges_gdf.iloc[routing_index["edge_sindex"].query(area)]
 
-    corridor = gpd.GeoSeries(route_geometries, crs=edges_gdf.crs).union_all().buffer(narrow_buffer_m)
-    return _subgraph_within(graph, edges_gdf, routing_index, corridor)
+    edge_keys, edge_lookup = [], {}
+    for u, v, key, geom in zip(rows["u"], rows["v"], rows["key"], rows.geometry):
+        edge_keys.append((u, v, key))
+        # stored both ways: the graph has an edge in each direction, but the table only one
+        edge_lookup[(u, v, key)] = geom
+        edge_lookup[(v, u, key)] = geom
 
-
-# ---------------------------------------------------------------------------
-# A* helpers
-# ---------------------------------------------------------------------------
-
-def _astar_heuristic(graph: nx.Graph, target_node: object) -> Callable:
-    tx, ty = graph.nodes[target_node]["x"], graph.nodes[target_node]["y"]
-
-    def heuristic(node: object, _: object) -> float:
-        return float(np.hypot(graph.nodes[node]["x"] - tx, graph.nodes[node]["y"] - ty))
-
-    return heuristic
+    return graph.edge_subgraph(edge_keys).copy(), edge_lookup
 
 
-def _make_astar_weight(weight_field: str, edge_lookup: dict) -> Callable:
-    def weight(u: object, v: object, edge_data: dict) -> float:
-        *_, best_cost = _best_edge_choice(edge_data, weight_field, edge_lookup, u, v)
-        return best_cost
+def route_corridor_subgraph(
+    graph: nx.MultiDiGraph,
+    edges_gdf: gpd.GeoDataFrame,
+    routing_index: dict,
+    route: dict,
+    buffer_m: float,
+) -> tuple[nx.MultiDiGraph, dict]:
+    """Subgraph within `buffer_m` of an existing route."""
+    geoms = [e["geometry"] for e in route["route_edges"] if e["geometry"] is not None]
+    corridor = gpd.GeoSeries(geoms).union_all().buffer(buffer_m)
+    return subgraph_within(graph, edges_gdf, routing_index, corridor)
 
-    return weight
-
-
-# ---------------------------------------------------------------------------
-# Public routing function
-# ---------------------------------------------------------------------------
 
 def compute_shortest_route(
-    graph: nx.Graph,
-    nodes_gdf: gpd.GeoDataFrame,
+    graph: nx.MultiDiGraph,
     edges_gdf: gpd.GeoDataFrame,
-    start_coord: tuple[float, float] | list[float] | Point,
-    end_coord: tuple[float, float] | list[float] | Point,
-    input_crs: str = "EPSG:4326",
+    routing_index: dict,
+    start_point: Point,
+    end_point: Point,
     weight_field: str = "length",
-    routing_index: dict[str, Any] | None = None,
-    route_buffer_m: float = 250.0,
-    corridor_retry_multiplier: float = 2.0,
-    corridor_retries: int = 2,
-) -> dict[str, object]:
-    """Compute a shortest (or shadow-aware) route between two coordinates."""
-    network_crs = str(edges_gdf.crs)
-    start_point = _coerce_point(start_coord, input_crs, network_crs)
-    end_point   = _coerce_point(end_coord,   input_crs, network_crs)
-    start_node  = nearest_node(graph, nodes_gdf, start_point, routing_index)
-    end_node    = nearest_node(graph, nodes_gdf, end_point,   routing_index)
+    buffer_m: float = 250.0,
+    retries: int = 2,
+) -> dict:
+    """
+    A* between the nodes nearest two points (in the network CRS), searching only a
+    corridor around the straight line between them; the corridor doubles on failure.
+    """
+    node_tree, node_ids = routing_index["node_tree"], routing_index["node_ids"]
+    start_node = node_ids[int(node_tree.query([start_point.x, start_point.y])[1])]
+    end_node   = node_ids[int(node_tree.query([end_point.x, end_point.y])[1])]
 
-    route_graph  = graph
-    edge_lookup  = {}
-    route_nodes  = None
-
-    if routing_index is not None:
-        current_buffer_m = route_buffer_m
-        for _ in range(max(1, corridor_retries + 1)):
-            route_graph, edge_lookup = build_route_subgraph(
-                graph, edges_gdf, routing_index, start_point, end_point, current_buffer_m,
+    straight_line = LineString([start_point, end_point])
+    for attempt in range(retries + 1):
+        subgraph, edge_lookup = subgraph_within(graph, edges_gdf, routing_index, straight_line.buffer(buffer_m))
+        try:
+            route_nodes = nx.astar_path(
+                subgraph, start_node, end_node,
+                heuristic=_straight_line_distance(subgraph, end_node),
+                # parallel edges between two nodes, use the cheapest
+                weight=lambda u, v, edges: min(attrs[weight_field] for attrs in edges.values()),
             )
-            try:
-                route_nodes = nx.astar_path(
-                    route_graph, start_node, end_node,
-                    heuristic=_astar_heuristic(route_graph, end_node),
-                    weight=_make_astar_weight(weight_field, edge_lookup),
-                )
-                break
-            except (nx.NetworkXNoPath, nx.NodeNotFound):
-                current_buffer_m *= corridor_retry_multiplier
+            break
+        except (nx.NetworkXNoPath, nx.NodeNotFound):
+            if attempt == retries:
+                raise
+            buffer_m *= 2
 
-    if route_nodes is None:
-        route_nodes = nx.astar_path(
-            route_graph, start_node, end_node,
-            heuristic=_astar_heuristic(route_graph, end_node),
-            weight=weight_field,
-        )
-
-    route_edges: list[dict] = []
-    route_length_m = 0.0
-    route_cost_m   = 0.0
-
+    route_edges = []
     for u, v in zip(route_nodes[:-1], route_nodes[1:]):
-        edge_data = route_graph.get_edge_data(u, v)
-        if not edge_data:
-            raise ValueError(f"No edge exists between nodes {u} and {v}")
-
-        key, attrs, edge_geom, segment_length, segment_cost = _best_edge_choice(
-            edge_data, weight_field, edge_lookup, u, v,
-        )
-        route_length_m += segment_length
-        route_cost_m   += segment_cost
-        route_edges.append({"u": u, "v": v, "key": key, "length_m": segment_length, "cost_m": segment_cost, "geometry": edge_geom})
+        key, attrs = min(subgraph[u][v].items(), key=lambda item: item[1][weight_field])
+        route_edges.append({"length_m": float(attrs["length"]), "geometry": edge_lookup.get((u, v, key))})
 
     return {
-        "start_node":    start_node,
-        "end_node":      end_node,
-        "start_point":   start_point,
-        "end_point":     end_point,
-        "route_nodes":   route_nodes,
-        "route_edges":   route_edges,
-        "route_length_m": route_length_m,
-        "route_cost_m":  route_cost_m,
+        "start_point":    start_point,
+        "end_point":      end_point,
+        "route_nodes":    route_nodes,
+        "route_edges":    route_edges,
+        "route_length_m": sum(e["length_m"] for e in route_edges),
     }
+
+
+def _straight_line_distance(graph: nx.MultiDiGraph, target):
+    tx, ty = graph.nodes[target]["x"], graph.nodes[target]["y"]
+    return lambda node, _: math.hypot(graph.nodes[node]["x"] - tx, graph.nodes[node]["y"] - ty)
