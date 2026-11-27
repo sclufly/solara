@@ -26,10 +26,13 @@ The system uses a graph-based representation of the city and supports both tradi
 - __City of Toronto building footprints.__  
   Provides building geometry and height attributes used to compute shadow casting. This enables environmental context to be added to the routing model.
 
+- __City of Toronto tree points (summer only).__  
+  Locations and heights of individual trees, used to add tree canopy shade during the leaf-on months. Note that canopy geometry is estimated from tree height and this is only applied from May-October, so inaccuracies may exist.
+
 - __Start and End point coordinates.__  
   Locations for the start and end of the calculated path.
 
 ## Outputs
 
 - __Visualization of routes + network + shadows.__  
-  Both the fastest route (pure distance optimization) and a shadow-aware route (distance + shadow tradeoff) are displayed, including the total distance of each route and the % of route that's in the shade. The underlying street network, buildings, and shadows are also shown.
+  Both the fastest route (pure distance optimization) and a shadow-aware route (distance + shadow tradeoff) are displayed, including the total distance of each route and the % of route that's in the shade. The underlying street network, buildings, trees, and shadows are also shown.

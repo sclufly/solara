@@ -6,6 +6,8 @@ from matplotlib.collections import LineCollection
 from matplotlib.colors import ListedColormap
 from matplotlib.lines import Line2D
 
+from .config import CANOPY_RADIUS_RATIO
+
 FASTEST_COLOUR = "#f97316"  # orange
 SHADED_COLOUR  = "#0891b2"  # blue
 
@@ -20,11 +22,15 @@ def plot_shadow_route_report(report: dict) -> tuple[plt.Figure, plt.Axes]:
         # draw the shadow grid routing used
         h, w = grid.shape
         extent = (transform.c, transform.c + w * transform.a, transform.f + h * transform.e, transform.f)
-        ax.imshow(np.ma.masked_equal(grid, 0), extent=extent, cmap=ListedColormap(["#0e326b"]),
-                  alpha=0.35, interpolation="nearest", zorder=1)
+        ax.imshow(grid, extent=extent, cmap=ListedColormap([(0, 0, 0, 0), (0.055, 0.196, 0.42, 0.35)]),
+                  vmin=0, vmax=1, interpolation="antialiased", interpolation_stage="rgba", zorder=1)
 
     if not report["edges_gdf"].empty:
         report["edges_gdf"].plot(ax=ax, linewidths=1.0, color="#9c9c9c", alpha=0.6, zorder=2)
+    if not report["trees_gdf"].empty:
+        # canopies (radius = CANOPY_RADIUS_RATIO x height) at their trunks, for context
+        trees = report["trees_gdf"]
+        trees.geometry.buffer(CANOPY_RADIUS_RATIO * trees["height"]).plot(ax=ax, color="#3f8f3f", edgecolor="none", alpha=0.45, zorder=2.5)
     if not report["buildings_gdf"].empty:
         report["buildings_gdf"].plot(ax=ax, color="#c7c7c7", edgecolor="none", alpha=0.9, zorder=3)
 

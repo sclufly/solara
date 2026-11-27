@@ -1,4 +1,4 @@
-"""Building shadows: computation, rasterization, and shade scoring for edges."""
+"""Building and tree shadows: computation, rasterization, and shade scoring for edges."""
 
 import math
 from pathlib import Path
@@ -13,21 +13,29 @@ from pyproj import Transformer
 from rasterio.features import rasterize
 from rasterio.transform import Affine, from_origin
 
+from .config import CANOPY_HEIGHT_RATIO, CANOPY_RADIUS_RATIO, LEAF_ON_MONTHS, SHADE_GRID_RESOLUTION_M
 
-def load_buildings(buildings_path: Path, crs) -> gpd.GeoDataFrame:
-    """All buildings with a positive height, in the network CRS, with the spatial index pre-built."""
-    buildings = gpd.read_file(buildings_path, columns=["height"])
-    buildings = buildings[buildings["height"] > 0].to_crs(crs).reset_index(drop=True)
-    buildings.sindex  # build now rather than on the first request
+
+def load_buildings(buildings_path: Path) -> gpd.GeoDataFrame:
+    """Building parts with height (from data/clean_buildings.py, already in the network CRS), spatial index pre-built."""
+    buildings = gpd.read_parquet(buildings_path, columns=["height", "geometry"])
+    buildings.sindex
     return buildings
 
 
-def sun_direction(buildings: gpd.GeoDataFrame, shadow_time: pd.Timestamp) -> tuple[np.ndarray, float]:
-    """(unit vector shadows are cast along, in the buildings' CRS; tan(sun altitude))."""
-    to_lonlat   = Transformer.from_crs(buildings.crs, "EPSG:4326", always_xy=True)
-    from_lonlat = Transformer.from_crs("EPSG:4326", buildings.crs, always_xy=True)
+def load_trees(trees_path: Path) -> gpd.GeoDataFrame:
+    """Tree points with height (from data/clean_trees.py, already in the network CRS), spatial index pre-built."""
+    trees = gpd.read_parquet(trees_path)
+    trees.sindex
+    return trees
 
-    lon, lat = to_lonlat.transform(*buildings.total_bounds.reshape(2, 2).mean(axis=0))
+
+def sun_direction(geoms: np.ndarray, crs, shadow_time: pd.Timestamp) -> tuple[np.ndarray, float]:
+    """(unit vector shadows are cast along, in `crs`; sun altitude in radians), at the centre of `geoms`."""
+    to_lonlat   = Transformer.from_crs(crs, "EPSG:4326", always_xy=True)
+    from_lonlat = Transformer.from_crs("EPSG:4326", crs, always_xy=True)
+
+    lon, lat = to_lonlat.transform(*shapely.total_bounds(geoms).reshape(2, 2).mean(axis=0))
     sun = get_position(shadow_time, lon, lat)
     if sun["altitude"] <= 0:
         raise ValueError(f"The sun is below the horizon at {shadow_time}")
@@ -40,16 +48,16 @@ def sun_direction(buildings: gpd.GeoDataFrame, shadow_time: pd.Timestamp) -> tup
     north = np.subtract(from_lonlat.transform(lon, lat + 1e-4), (x0, y0))
     direction = (math.sin(sun["azimuth"]) * east / np.linalg.norm(east)
                  + math.cos(sun["azimuth"]) * north / np.linalg.norm(north))
-    return direction, math.tan(sun["altitude"])
+    return direction, sun["altitude"]
 
 
-def compute_shadows(buildings: gpd.GeoDataFrame, direction: np.ndarray, tan_altitude: float) -> np.ndarray:
+def building_shadows(buildings: gpd.GeoDataFrame, direction: np.ndarray, altitude: float) -> np.ndarray:
     """
     Shadow shapes for flat-roofed buildings: each wall pushed `height / tan(altitude)`
     away from the sun sweeps a parallelogram. Footprints are included, so paths inside
     buildings count as shaded.
     """
-    shadow_length = buildings["height"].to_numpy(dtype=float) / tan_altitude
+    shadow_length = buildings["height"].to_numpy(dtype=float) / math.tan(altitude)
     coords, idx = shapely.get_coordinates(shapely.get_exterior_ring(buildings.geometry.values), return_index=True)
 
     # a wall is two consecutive vertices of the same building's ring
@@ -62,31 +70,69 @@ def compute_shadows(buildings: gpd.GeoDataFrame, direction: np.ndarray, tan_alti
     return np.concatenate([walls, buildings.geometry.values])
 
 
+def tree_shadows(trees: gpd.GeoDataFrame, direction: np.ndarray, altitude: float, n_points: int = 16) -> np.ndarray:
+    """
+    Canopy shadows, treating each canopy as a sphere of radius CANOPY_RADIUS_RATIO x height
+    centred at CANOPY_HEIGHT_RATIO x height.
+    """
+    height = trees["height"].to_numpy(dtype=float)
+    radius = CANOPY_RADIUS_RATIO * height
+    centre = shapely.get_coordinates(trees.geometry.values) + (CANOPY_HEIGHT_RATIO * height / math.tan(altitude))[:, None] * direction
+
+    across = np.array([-direction[1], direction[0]])
+    angle = np.linspace(0, 2 * math.pi, n_points + 1)  # last point closes the ring
+    ring = (np.cos(angle)[:, None] * across + (np.sin(angle) / math.sin(altitude))[:, None] * direction)  # (n_points+1, 2)
+    return shapely.polygons(centre[:, None, :] + radius[:, None, None] * ring[None, :, :])
+
+
+def _within_reach(candidates: gpd.GeoDataFrame, target_geoms: np.ndarray, reach: np.ndarray) -> gpd.GeoDataFrame:
+    """Candidates with any target geometry within their own reach distance."""
+    near_idx, _ = shapely.STRtree(target_geoms).query(candidates.geometry.values, predicate="dwithin", distance=reach)
+    return candidates.iloc[np.unique(near_idx)]
+
+
 def select_buildings_and_shadows(
     buildings: gpd.GeoDataFrame,
     target_geoms: np.ndarray,
-    shadow_time: pd.Timestamp,
+    direction: np.ndarray,
+    altitude: float,
     max_shadow_distance_m: float = 600.0,
     shadow_margin_m: float = 30.0,
 ) -> tuple[gpd.GeoDataFrame, np.ndarray]:
-    """
-    Keep buildings with a target edge within their shadow length + margin (capped at
-    `max_shadow_distance_m`), and return them with their shadow shapes.
-    """
+    """Buildings with a target edge within their shadow length + margin (capped), and their shadows."""
     search_box = shapely.box(*shapely.total_bounds(target_geoms)).buffer(max_shadow_distance_m)
     candidates = buildings.iloc[buildings.sindex.query(search_box)]
-    if candidates.empty:
-        return candidates, np.array([], dtype=object)
 
-    direction, tan_altitude = sun_direction(candidates, shadow_time)
-    reach = np.minimum(candidates["height"].to_numpy(dtype=float) / tan_altitude + shadow_margin_m, max_shadow_distance_m)
-    near_idx, _ = shapely.STRtree(target_geoms).query(candidates.geometry.values, predicate="dwithin", distance=reach)
-
-    local = candidates.iloc[np.unique(near_idx)]
-    return local, compute_shadows(local, direction, tan_altitude)
+    shadow_length = candidates["height"].to_numpy(dtype=float) / math.tan(altitude)
+    local = _within_reach(candidates, target_geoms, np.minimum(shadow_length + shadow_margin_m, max_shadow_distance_m))
+    return local, (building_shadows(local, direction, altitude) if len(local) else np.array([], dtype=object))
 
 
-def rasterize_shadows(shadows: np.ndarray, resolution_m: float = 1.0) -> tuple[np.ndarray, Affine]:
+def select_trees_and_shadows(
+    trees: gpd.GeoDataFrame,
+    target_geoms: np.ndarray,
+    direction: np.ndarray,
+    altitude: float,
+    shadow_time: pd.Timestamp,
+    shadow_margin_m: float = 30.0,
+) -> tuple[gpd.GeoDataFrame, np.ndarray]:
+    """Trees whose canopy shadow can reach a target edge (+ margin), and their shadows. None outside leaf-on months."""
+    if shadow_time.month not in LEAF_ON_MONTHS or trees.empty:
+        return trees.iloc[:0], np.array([], dtype=object)
+
+    # farthest a canopy shadow reaches from its trunk, for the tallest tree (heights are capped at 40 m)
+    max_height = float(trees["height"].max())
+    max_reach = max_height * (CANOPY_HEIGHT_RATIO / math.tan(altitude) + CANOPY_RADIUS_RATIO / math.sin(altitude))
+    search_box = shapely.box(*shapely.total_bounds(target_geoms)).buffer(max_reach + shadow_margin_m)
+    candidates = trees.iloc[trees.sindex.query(search_box)]
+
+    height = candidates["height"].to_numpy(dtype=float)
+    reach = height * (CANOPY_HEIGHT_RATIO / math.tan(altitude) + CANOPY_RADIUS_RATIO / math.sin(altitude)) + shadow_margin_m
+    local = _within_reach(candidates, target_geoms, reach)
+    return local, (tree_shadows(local, direction, altitude) if len(local) else np.array([], dtype=object))
+
+
+def rasterize_shadows(shadows: np.ndarray, resolution_m: float = SHADE_GRID_RESOLUTION_M) -> tuple[np.ndarray, Affine]:
     """Burn shadow shapes into a grid (1 = shaded). Returns (grid, transform)."""
     # snap to whole cells so a given spot always lands in the same cell regardless
     # of which buildings were selected (keeps results stable between queries)
@@ -101,11 +147,12 @@ def rasterize_shadows(shadows: np.ndarray, resolution_m: float = 1.0) -> tuple[n
     return grid, transform
 
 
-def shade_fraction(edge_geom, grid: np.ndarray, transform: Affine, n_samples: int = 20) -> float:
-    """Fraction of `n_samples` evenly spaced points on the edge that are shaded (off-grid = sunny)."""
+def shade_fraction(edge_geom, grid: np.ndarray, transform: Affine, spacing_m: float = SHADE_GRID_RESOLUTION_M) -> float:
+    """Fraction of points sampled every `spacing_m` along the edge that are shaded (off-grid = sunny)."""
     if edge_geom is None or edge_geom.is_empty:
         return 0.0
 
+    n_samples = max(2, math.ceil(edge_geom.length / spacing_m) + 1)
     xy = shapely.get_coordinates(shapely.line_interpolate_point(edge_geom, np.linspace(0, 1, n_samples), normalized=True))
     cols = ((xy[:, 0] - transform.c) / transform.a).astype(int)
     rows = ((transform.f - xy[:, 1]) / -transform.e).astype(int)

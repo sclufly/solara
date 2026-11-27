@@ -29,7 +29,7 @@ def main() -> None:
     crs = graph.graph["crs"]
 
     trees = gpd.read_file(TREE_POINTS_PATH, columns=["ELEVATION"]).to_crs(crs)
-    buildings = gpd.read_file(BUILDINGS_PATH, columns=["SURF_ELEV"]).to_crs(crs)
+    buildings = gpd.read_parquet(BUILDINGS_PATH, columns=["SURF_ELEV", "geometry"]).to_crs(crs)
     buildings = buildings[buildings["SURF_ELEV"].between(60, 250)].reset_index(drop=True)
     touching = buildings.sindex.query(buildings.geometry.values, predicate="intersects")
     lowest = pd.Series(buildings["SURF_ELEV"].to_numpy()[touching[1]]).groupby(touching[0]).min()

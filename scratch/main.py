@@ -9,15 +9,19 @@ from shapely.geometry import LineString
 
 from routing import (
     BUILDINGS_PATH,
+    TREES_PATH,
     add_shaded_cost,
     compute_shortest_route,
     load_buildings,
     load_graph_bundle,
+    load_trees,
     plot_shadow_route_report,
     rasterize_shadows,
     route_corridor_subgraph,
     route_shade_pct,
     select_buildings_and_shadows,
+    select_trees_and_shadows,
+    sun_direction,
     to_network_point,
 )
 
@@ -25,8 +29,9 @@ from routing import (
 def load_data():
     """Everything that's loaded once and reused for every route."""
     graph, edges_gdf, routing_index = load_graph_bundle()
-    buildings_gdf = load_buildings(BUILDINGS_PATH, crs=edges_gdf.crs)
-    return graph, edges_gdf, routing_index, buildings_gdf
+    buildings_gdf = load_buildings(BUILDINGS_PATH)
+    trees_gdf = load_trees(TREES_PATH)
+    return graph, edges_gdf, routing_index, buildings_gdf, trees_gdf
 
 
 def compute_shadow_aware_route_report(
@@ -34,6 +39,7 @@ def compute_shadow_aware_route_report(
     edges_gdf,
     routing_index,
     buildings_gdf,
+    trees_gdf,
     start_coord: tuple[float, float],
     end_coord: tuple[float, float],
     shadow_time: pd.Timestamp,
@@ -53,9 +59,12 @@ def compute_shadow_aware_route_report(
     near_graph, edge_lookup = route_corridor_subgraph(graph, edges_gdf, routing_index, fastest, narrow_buffer_m)
     near_geoms = np.array(list({id(g): g for g in edge_lookup.values()}.values()))
 
-    buildings, shadows = select_buildings_and_shadows(
-        buildings_gdf, near_geoms, shadow_time, max_shadow_distance_m, shadow_margin_m,
+    direction, altitude = sun_direction(near_geoms, edges_gdf.crs, shadow_time)
+    buildings, building_shadows = select_buildings_and_shadows(
+        buildings_gdf, near_geoms, direction, altitude, max_shadow_distance_m, shadow_margin_m,
     )
+    trees, tree_shadows = select_trees_and_shadows(trees_gdf, near_geoms, direction, altitude, shadow_time, shadow_margin_m)
+    shadows = np.concatenate([building_shadows, tree_shadows])
 
     grid, transform = None, None
     shaded = fastest
@@ -74,15 +83,16 @@ def compute_shadow_aware_route_report(
         "shadow_grid":       grid,
         "shadow_transform":  transform,
         "buildings_gdf":     buildings,
+        "trees_gdf":         trees,
         "edges_gdf":         edges_gdf[edges_gdf.geometry.intersects(display_area)],
     }
 
 
 def main() -> None:
     t0 = time.perf_counter()
-    graph, edges_gdf, routing_index, buildings_gdf = load_data()
+    graph, edges_gdf, routing_index, buildings_gdf, trees_gdf = load_data()
     t1 = time.perf_counter()
-    print(f"=> load graph + {len(buildings_gdf)} buildings: {t1 - t0:.2f}s")
+    print(f"=> load graph + {len(buildings_gdf)} buildings + {len(trees_gdf)} trees: {t1 - t0:.2f}s")
 
     shadow_time = pd.to_datetime('2026-06-30 14:30:33.959797119').tz_localize('America/Toronto')
     # shadow_time = pd.Timestamp.now(tz="America/Toronto")
@@ -100,7 +110,7 @@ def main() -> None:
     # end_coord = (-79.388826, 43.644417)
 
     report = compute_shadow_aware_route_report(
-        graph, edges_gdf, routing_index, buildings_gdf,
+        graph, edges_gdf, routing_index, buildings_gdf, trees_gdf,
         start_coord=start_coord,
         end_coord=end_coord,
         shadow_time=shadow_time,

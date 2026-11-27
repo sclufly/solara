@@ -1,6 +1,15 @@
 """Shadow-aware walking routes for Toronto."""
 
-from .config import BUILDINGS_PATH, NETWORK_NAME, WALKING_PATHS_DIR
+from .config import BUILDINGS_PATH, NETWORK_NAME, TREES_PATH, WALKING_PATHS_DIR
 from .graph import compute_shortest_route, load_graph_bundle, route_corridor_subgraph, to_network_point
 from .plot import plot_shadow_route_report
-from .shadows import add_shaded_cost, load_buildings, rasterize_shadows, route_shade_pct, select_buildings_and_shadows
+from .shadows import (
+    add_shaded_cost,
+    load_buildings,
+    load_trees,
+    rasterize_shadows,
+    route_shade_pct,
+    select_buildings_and_shadows,
+    select_trees_and_shadows,
+    sun_direction,
+)
