@@ -132,6 +132,13 @@ def compute_shortest_route(
     }
 
 
+def add_climb_cost(graph: nx.MultiDiGraph, climb_weight: float) -> None:
+    """Set `climb_cost` on every edge: length + climb_weight x metres climbed (uphill only)."""
+    for u, v, attrs in graph.edges(data=True):
+        climb = graph.nodes[v].get("elevation", np.nan) - graph.nodes[u].get("elevation", np.nan)
+        attrs["climb_cost"] = attrs["length"] + climb_weight * (climb if climb > 0 else 0.0)  # nan > 0 is False
+
+
 def _elevation_change(graph: nx.MultiDiGraph, route_nodes: list) -> tuple[float | None, float | None]:
     """Total metres climbed and descended along the route (None if elevations weren't loaded)."""
     z = np.array([graph.nodes[n].get("elevation", np.nan) for n in route_nodes], dtype=float)

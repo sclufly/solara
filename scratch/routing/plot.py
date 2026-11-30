@@ -8,14 +8,18 @@ from matplotlib.lines import Line2D
 
 from .config import CANOPY_RADIUS_RATIO
 
-FASTEST_COLOUR = "#f97316"  # orange
-SHADED_COLOUR  = "#0891b2"  # blue
+ROUTES = [
+    ("nature",    "Nature route",      "#15803d", 7.5),  # green
+    ("elevation", "Elevation route",   "#9333ea", 5.5),  # purple
+    ("shaded",    "Shade-aware route", "#0891b2", 3.5),  # blue
+    ("fastest",   "Fastest route",     "#f97316", 1.5),  # orange
+]
 
 
 def plot_shadow_route_report(report: dict) -> tuple[plt.Figure, plt.Axes]:
-    """Plot shadows, streets, buildings, and both routes."""
+    """Plot shadows, streets, buildings, and all four routes."""
     fig, ax = plt.subplots(figsize=(12, 12))
-    fastest, shaded = report["fastest_route"], report["shaded_route"]
+    fastest = report["fastest_route"]
 
     grid, transform = report["shadow_grid"], report["shadow_transform"]
     if grid is not None:
@@ -34,8 +38,8 @@ def plot_shadow_route_report(report: dict) -> tuple[plt.Figure, plt.Axes]:
     if not report["buildings_gdf"].empty:
         report["buildings_gdf"].plot(ax=ax, color="#c7c7c7", edgecolor="none", alpha=0.9, zorder=3)
 
-    ax.add_collection(LineCollection(_segments(fastest), linewidths=2.0, colors=FASTEST_COLOUR, alpha=0.8,  zorder=4))
-    ax.add_collection(LineCollection(_segments(shaded),  linewidths=3.0, colors=SHADED_COLOUR,  alpha=0.95, zorder=5))
+    for i, (key, _, colour, width) in enumerate(ROUTES):
+        ax.add_collection(LineCollection(_segments(report[f"{key}_route"]), linewidths=width, colors=colour, alpha=0.9, zorder=4 + i * 0.1))
     ax.scatter([fastest["start_point"].x], [fastest["start_point"].y], s=55, zorder=6, label="start", color="#44ce1b")
     ax.scatter([fastest["end_point"].x],   [fastest["end_point"].y],   s=55, zorder=6, label="end",   color="#e51f1f")
 
@@ -46,21 +50,20 @@ def plot_shadow_route_report(report: dict) -> tuple[plt.Figure, plt.Axes]:
 
     # route summaries, each with a line in its route's colour
     ax.legend(
-        handles=[Line2D([], [], color=FASTEST_COLOUR, lw=2.0), Line2D([], [], color=SHADED_COLOUR, lw=3.0)],
-        labels=[
-            _summary("Fastest route", fastest, report["fastest_shade_pct"]),
-            _summary("Shade-aware route", shaded, report["shaded_shade_pct"]),
-        ],
+        handles=[Line2D([], [], color=colour, lw=3.0) for _, _, colour, _ in reversed(ROUTES)],
+        labels=[_summary(label, report, key) for key, label, _, _ in reversed(ROUTES)],
         title=f"Shadow time: {report['shadow_time'].strftime('%Y-%m-%d %H:%M %Z')}",
         loc="lower left", fontsize=9, title_fontsize=9, alignment="left", labelspacing=1.0,
         framealpha=0.8, edgecolor="none",
     )
-    ax.set_title(f"Fastest: {fastest['route_length_m']:.1f} m  |  Shade-aware: {shaded['route_length_m']:.1f} m")
+    ax.set_title("Fastest, shade-aware, elevation, and nature routes")
     return fig, ax
 
 
-def _summary(name: str, route: dict, shade_pct: float) -> str:
-    text = f"{name}: {route['route_length_m']:.1f} m  |  {len(route['route_nodes'])} nodes  |  {shade_pct:.1f}% shade"
+def _summary(name: str, report: dict, key: str) -> str:
+    route = report[f"{key}_route"]
+    text = (f"{name}: {route['route_length_m']:.1f} m  |  {len(route['route_nodes'])} nodes  |  "
+            f"{report[f'{key}_shade_pct']:.1f}% shade  |  {report[f'{key}_tree_pct']:.1f}% tree cover")
     if route["elevation_gain_m"] is not None:
         text += f"  |  +{route['elevation_gain_m']:.0f} m / -{route['elevation_loss_m']:.0f} m elevation"
     return text

@@ -13,7 +13,7 @@ from pyproj import Transformer
 from rasterio.features import rasterize
 from rasterio.transform import Affine, from_origin
 
-from .config import CANOPY_HEIGHT_RATIO, CANOPY_RADIUS_RATIO, LEAF_ON_MONTHS, SHADE_GRID_RESOLUTION_M
+from .config import CANOPY_HEIGHT_RATIO, CANOPY_RADIUS_RATIO, LEAF_ON_MONTHS, SHADE_GRID_RESOLUTION_M, TREE_COVER_DISTANCE_M
 
 
 def load_buildings(buildings_path: Path) -> gpd.GeoDataFrame:
@@ -132,6 +132,20 @@ def select_trees_and_shadows(
     return local, (tree_shadows(local, direction, altitude) if len(local) else np.array([], dtype=object))
 
 
+def select_tree_canopies(trees: gpd.GeoDataFrame, target_geoms: np.ndarray, extra_m: float = TREE_COVER_DISTANCE_M) -> np.ndarray:
+    """
+    Tree cover shapes that touch a target edge.
+    """
+    if trees.empty:
+        return np.array([], dtype=object)
+    max_radius = CANOPY_RADIUS_RATIO * float(trees["height"].max()) + extra_m
+    candidates = trees.iloc[trees.sindex.query(shapely.box(*shapely.total_bounds(target_geoms)).buffer(max_radius))]
+    radius = CANOPY_RADIUS_RATIO * candidates["height"].to_numpy(dtype=float) + extra_m
+    near_idx, _ = shapely.STRtree(target_geoms).query(candidates.geometry.values, predicate="dwithin", distance=radius)
+    keep = np.unique(near_idx)
+    return shapely.buffer(candidates.geometry.values[keep], radius[keep], quad_segs=4)
+
+
 def rasterize_shadows(shadows: np.ndarray, resolution_m: float = SHADE_GRID_RESOLUTION_M) -> tuple[np.ndarray, Affine]:
     """Burn shadow shapes into a grid (1 = shaded). Returns (grid, transform)."""
     # snap to whole cells so a given spot always lands in the same cell regardless
@@ -162,11 +176,13 @@ def shade_fraction(edge_geom, grid: np.ndarray, transform: Affine, spacing_m: fl
     return float(grid[rows[on_grid], cols[on_grid]].sum() / n_samples)
 
 
-def add_shaded_cost(graph: nx.MultiDiGraph, edge_lookup: dict, grid: np.ndarray, transform: Affine, shade_weight: float) -> None:
-    """Set `shaded_cost` on every edge: length, up to (1 + shade_weight)x longer if fully sunny."""
+def add_shaded_cost(
+    graph: nx.MultiDiGraph, edge_lookup: dict, grid: np.ndarray, transform: Affine, shade_weight: float, cost_attr: str = "shaded_cost",
+) -> None:
+    """Set `cost_attr` on every edge: length, up to (1 + shade_weight)x longer if not covered at all by the grid."""
     for u, v, key, attrs in graph.edges(keys=True, data=True):
         frac = shade_fraction(edge_lookup.get((u, v, key)), grid, transform)
-        attrs["shaded_cost"] = attrs["length"] * (1.0 + shade_weight * (1.0 - frac))
+        attrs[cost_attr] = attrs["length"] * (1.0 + shade_weight * (1.0 - frac))
 
 
 def route_shade_pct(route: dict, grid: np.ndarray | None, transform: Affine | None) -> float:

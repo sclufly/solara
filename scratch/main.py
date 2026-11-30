@@ -1,4 +1,4 @@
-"""Compute a fastest and a shade-aware walking route between two Toronto points, and plot them."""
+"""Compute fastest, shade-aware, least-climb, and most-tree-cover walking routes between two Toronto points, and plot them."""
 
 import time
 
@@ -10,6 +10,7 @@ from shapely.geometry import LineString
 from routing import (
     BUILDINGS_PATH,
     TREES_PATH,
+    add_climb_cost,
     add_shaded_cost,
     compute_shortest_route,
     load_buildings,
@@ -20,6 +21,7 @@ from routing import (
     route_corridor_subgraph,
     route_shade_pct,
     select_buildings_and_shadows,
+    select_tree_canopies,
     select_trees_and_shadows,
     sun_direction,
     to_network_point,
@@ -44,18 +46,25 @@ def compute_shadow_aware_route_report(
     end_coord: tuple[float, float],
     shadow_time: pd.Timestamp,
     route_buffer_m: float = 250.0,
-    narrow_buffer_m: float = 100.0,
+    narrow_buffer_m: float = 250.0,
     shade_weight: float = 0.75,
+    climb_weight: float = 10.0,
+    tree_weight: float = 0.75,
     max_shadow_distance_m: float = 600.0,
     shadow_margin_m: float = 30.0,
 ) -> dict:
-    """Fastest and shade-aware routes between two (lon, lat) points, with their shade %."""
+    """
+    Fastest, shade-aware, least-climb ("elevation"), and most-tree-cover ("nature") routes
+    between two (lon, lat) points, with each route's shade % and tree cover %.
+    climb_weight: metres of extra walking that 1 m of climbing is worth.
+    """
     start_point = to_network_point(start_coord, edges_gdf.crs)
     end_point   = to_network_point(end_coord,   edges_gdf.crs)
 
     fastest = compute_shortest_route(graph, edges_gdf, routing_index, start_point, end_point, "length", route_buffer_m)
 
-    # the shade-aware route is searched only near the fastest route
+    # the shade-aware, elevation, and nature routes are searched only within narrow_buffer_m of the
+    # fastest route
     near_graph, edge_lookup = route_corridor_subgraph(graph, edges_gdf, routing_index, fastest, narrow_buffer_m)
     near_geoms = np.array(list({id(g): g for g in edge_lookup.values()}.values()))
 
@@ -73,13 +82,24 @@ def compute_shadow_aware_route_report(
         add_shaded_cost(near_graph, edge_lookup, grid, transform, shade_weight)
         shaded = compute_shortest_route(near_graph, edges_gdf, routing_index, start_point, end_point, "shaded_cost", route_buffer_m)
 
+    add_climb_cost(near_graph, climb_weight)
+    elevation = compute_shortest_route(near_graph, edges_gdf, routing_index, start_point, end_point, "climb_cost", route_buffer_m)
+
+    canopies = select_tree_canopies(trees_gdf, near_geoms)
+    tree_grid, tree_transform = None, None
+    nature = fastest
+    if len(canopies):
+        tree_grid, tree_transform = rasterize_shadows(canopies)
+        add_shaded_cost(near_graph, edge_lookup, tree_grid, tree_transform, tree_weight, cost_attr="tree_cost")
+        nature = compute_shortest_route(near_graph, edges_gdf, routing_index, start_point, end_point, "tree_cost", route_buffer_m)
+
     display_area = LineString([start_point, end_point]).buffer(800.0)
+    routes = {"fastest": fastest, "shaded": shaded, "elevation": elevation, "nature": nature}
     return {
         "shadow_time":       shadow_time,
-        "fastest_route":     fastest,
-        "shaded_route":      shaded,
-        "fastest_shade_pct": route_shade_pct(fastest, grid, transform),
-        "shaded_shade_pct":  route_shade_pct(shaded, grid, transform),
+        **{f"{name}_route":     route for name, route in routes.items()},
+        **{f"{name}_shade_pct": route_shade_pct(route, grid, transform) for name, route in routes.items()},
+        **{f"{name}_tree_pct":  route_shade_pct(route, tree_grid, tree_transform) for name, route in routes.items()},
         "shadow_grid":       grid,
         "shadow_transform":  transform,
         "buildings_gdf":     buildings,
@@ -97,15 +117,15 @@ def main() -> None:
     shadow_time = pd.to_datetime('2026-06-30 14:30:33.959797119').tz_localize('America/Toronto')
     # shadow_time = pd.Timestamp.now(tz="America/Toronto")
 
-    # distillery district
-    start_coord = (-79.359469, 43.649939)
-    # cn tower
-    end_coord = (-79.385882, 43.642017)
-
+    # # distillery district
+    # start_coord = (-79.359469, 43.649939)
     # # cn tower
-    # start_coord = (-79.385882, 43.642017)
-    # # eaton center
-    # end_coord = (-79.379964, 43.652288)
+    # end_coord = (-79.385882, 43.642017)
+
+    # cn tower
+    start_coord = (-79.385882, 43.642017)
+    # eaton center
+    end_coord = (-79.379964, 43.652288)
     # cbc building
     # end_coord = (-79.388826, 43.644417)
 
