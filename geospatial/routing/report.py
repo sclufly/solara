@@ -82,6 +82,7 @@ def compute_shadow_aware_route_report(
         **{f"{name}_tree_pct":  route_shade_pct(route, tree_grid, tree_transform) for name, route in routes.items()},
         "shadow_grid":       grid,
         "shadow_transform":  transform,
+        "shadow_geoms":      shadows,
         "buildings_gdf":     buildings,
         "trees_gdf":         trees,
         "edges_gdf":         edges_gdf[edges_gdf.geometry.intersects(display_area)],

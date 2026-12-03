@@ -6,14 +6,7 @@ from matplotlib.collections import LineCollection
 from matplotlib.colors import ListedColormap
 from matplotlib.lines import Line2D
 
-from .config import CANOPY_RADIUS_RATIO
-
-ROUTES = [
-    ("nature",    "Nature route",      "#15803d", 7.5),  # green
-    ("elevation", "Elevation route",   "#9333ea", 5.5),  # purple
-    ("shaded",    "Shade-aware route", "#0891b2", 3.5),  # blue
-    ("fastest",   "Fastest route",     "#f97316", 1.5),  # orange
-]
+from .config import CANOPY_RADIUS_RATIO, ROUTES
 
 
 def plot_shadow_route_report(report: dict) -> tuple[plt.Figure, plt.Axes]:

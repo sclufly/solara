@@ -36,3 +36,25 @@ The system uses a graph-based representation of the city and supports both tradi
 
 - __Visualization of routes + network + shadows.__  
   Both the fastest route (pure distance optimization) and a shadow-aware route (distance + shadow tradeoff) are displayed, including the total distance of each route and the % of route that's in the shade. The underlying street network, buildings, trees, and shadows are also shown.
+
+## Running it
+
+### Web app (interactive map)
+
+The web app draws the four routes (fastest, shade-aware, elevation, nature), shadows, tree canopies, 3D buildings, and streets on a [MapLibre GL JS](https://maplibre.org/) map with a free [OpenFreeMap](https://openfreemap.org/) basemap. No API key is needed. The backend returns each route request as GeoJSON (`geospatial/routing/geojson.py`).
+
+```bash
+cd backend && uv run fastapi dev main.py     # API on http://localhost:8000
+```
+
+```bash
+cd frontend && npm install && npm run dev    # app on http://localhost:5173 (proxies /api to the backend)
+```
+
+### CLI (matplotlib plot)
+
+```bash
+cd geospatial && python main.py
+```
+
+Edit the start/end coordinates and `shadow_time` in `geospatial/main.py`.

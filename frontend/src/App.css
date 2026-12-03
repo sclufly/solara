@@ -1,0 +1,153 @@
+:root {
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-size: 14px;
+  color: #1f2328;
+}
+
+html, body, #root {
+  margin: 0;
+  height: 100%;
+}
+
+.app {
+  display: flex;
+  height: 100vh;
+}
+
+.sidebar {
+  width: 360px;
+  flex-shrink: 0;
+  overflow-y: auto;
+  padding: 16px 18px;
+  box-sizing: border-box;
+  border-right: 1px solid #e3e3e3;
+  background: #fafafa;
+}
+
+.sidebar h1 {
+  margin: 0 0 4px;
+  font-size: 22px;
+}
+
+.sidebar h2 {
+  margin: 18px 0 6px;
+  font-size: 15px;
+}
+
+.muted {
+  color: #667;
+  margin: 4px 0 12px;
+}
+
+.point {
+  border: 1px solid #ddd;
+  border-radius: 6px;
+  margin: 0 0 10px;
+  padding: 6px 10px 10px;
+}
+
+.point input {
+  width: 105px;
+  margin-right: 8px;
+}
+
+.dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+.presets {
+  list-style: none;
+  padding: 0;
+  margin: 6px 0 0;
+}
+
+.presets li {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 4px;
+}
+
+.presets li button:first-of-type {
+  margin-left: auto;
+}
+
+details {
+  margin-bottom: 10px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 12px;
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+button.primary {
+  padding: 7px 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.error {
+  color: #b42318;
+  background: #fef3f2;
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+
+.route, .layer {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin-bottom: 8px;
+  cursor: pointer;
+}
+
+.layer {
+  align-items: center;
+}
+
+.route .stats {
+  display: block;
+  color: #556;
+  font-size: 12px;
+}
+
+.swatch {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+}
+
+.swatch.line {
+  height: 5px;
+  margin-top: 7px;
+}
+
+.map {
+  position: relative;
+  flex: 1;
+}
+
+.overlay {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(255, 255, 255, 0.92);
+  padding: 8px 16px;
+  border-radius: 6px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+  font-weight: 600;
+}
