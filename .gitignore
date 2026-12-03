@@ -1,2 +1,21 @@
+# general
 .vscode/
+.idea/
+.DS_Store
+*.sw?
+
+# python
+__pycache__/
 .venv/
+.python-version
+
+# geospatial
+geospatial/data/*
+!geospatial/data/*.py
+
+# frontend
+node_modules/
+dist/
+dist-ssr/
+*.local
+*.log

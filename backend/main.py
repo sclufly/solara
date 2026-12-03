@@ -1,118 +1,69 @@
+"""Web API around the geospatial routing core in ../geospatial."""
+
+import io
+import sys
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import matplotlib
+
+matplotlib.use("Agg")
+
+import matplotlib.pyplot as plt
+import pandas as pd
 from fastapi import FastAPI
+from fastapi.responses import Response
 from pydantic import BaseModel
 
-import time
+sys.path.append(str(Path(__file__).resolve().parent.parent / "geospatial"))
+import routing
 
-import pandas as pd
-import matplotlib.pyplot as plt
-
-from api.geocode import getLocation
-from api.routing import getRoute
-
-app = FastAPI()
-
-class GeocodeRequest(BaseModel):
-    address: str
-
-class coordinate():
-    lat: float
-    long: float
-class ComputeRouteRequest(BaseModel):
-    start_coord: coordinate
-    end_coord: coordinate
-
-@app.get("/")
-def read_root():
-    return {"Hello": "World"}
-
-@app.post("/geocode")
-def geocode(geocode_request: GeocodeRequest):
-    return getLocation(geocode_request.address)
-
-@app.post("/compute_route")
-def compute_route(compute_route_request: ComputeRouteRequest):
-    return getRoute(compute_route_request.start_coord, compute_route_request.end_coord)
+TIMEZONE = "America/Toronto"
+data = {}
 
 
-from routing import (
-    DEFAULT_BUILDINGS_PATH,
-    DEFAULT_NETWORK_NAME,
-    TorontoRoutingEngine,
-    compute_shadow_aware_route_report,
-    plot_shadow_route_report,
-)
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # slow, so load once at startup and reuse for every request
+    graph, edges_gdf, routing_index, buildings_gdf, trees_gdf = routing.load_data()
+    data.update(graph=graph, edges_gdf=edges_gdf, routing_index=routing_index,
+                buildings_gdf=buildings_gdf, trees_gdf=trees_gdf)
+    yield
 
-def main() -> None:
-    t0 = time.perf_counter()
 
-    engine = TorontoRoutingEngine.load(network_name=DEFAULT_NETWORK_NAME)
-    # shadow_time = pd.to_datetime('2026-06-30 14:30:33.959797119').tz_localize('America/Toronto')
-    shadow_time = pd.Timestamp.now(tz="America/Toronto")
+app = FastAPI(lifespan=lifespan)
 
-    print(f"nodes table rows={len(engine.nodes_gdf)}")
-    print(f"edges table rows={len(engine.edges_gdf)}")
-    print(f"dataset={engine.metadata['network_name']}")
-    print(f"weight field={engine.metadata['weight_field']}")
-    print(f"bundle format={engine.metadata['bundle_format']}")
 
-    t1 = time.perf_counter()
-    print("=> load graph bundle:", t1 - t0)
+class RouteRequest(BaseModel):
+    start_lat: float
+    start_lon: float
+    end_lat: float
+    end_lon: float
+    time: str | None = None  # ISO datetime, Toronto local time if no offset; defaults to now
 
-    # distillery district
-    start_coord = (-79.359469, 43.649939)
-    # cn tower
-    end_coord = (-79.385882, 43.642017)
 
-    # cn tower
-    # start_coord = (-79.385882, 43.642017)
-    # eaton center
-    # end_coord = (-79.379964, 43.652288)
-    # cbc building 
-    # end_coord = (-79.388826, 43.644417)
+@app.get("/api/health")
+def health():
+    return {"ok": True}
 
-    report = compute_shadow_aware_route_report(
-        graph=engine.graph,
-        nodes_gdf=engine.nodes_gdf,
-        edges_gdf=engine.edges_gdf,
-        start_coord=start_coord,
-        end_coord=end_coord,
-        input_crs="EPSG:4326",
+
+@app.post("/api/route")
+def route(req: RouteRequest):
+    if req.time:
+        shadow_time = pd.Timestamp(req.time)
+        if shadow_time.tzinfo is None:
+            shadow_time = shadow_time.tz_localize(TIMEZONE)
+    else:
+        shadow_time = pd.Timestamp.now(tz=TIMEZONE)
+
+    report = routing.compute_shadow_aware_route_report(
+        **data,
+        start_coord=(req.start_lon, req.start_lat),
+        end_coord=(req.end_lon, req.end_lat),
         shadow_time=shadow_time,
-        buildings_path=DEFAULT_BUILDINGS_PATH,
-        routing_index=engine.routing_index,
-        route_buffer_m=250.0,
-        shadow_read_buffer_m=600.0,
-        shade_weight=0.75,
     )
-
-    t2 = time.perf_counter()
-    print("=> routing + shadows:", t2 - t1)
-
-    fig, ax = plot_shadow_route_report(report)
-
-    stats = [
-        f"Shadow time: {shadow_time.strftime('%Y-%m-%d %H:%M %Z')}",
-        "",
-        f"Fastest route: {report['fastest_route']['route_length_m']:.1f} m  |  "
-        f"{len(report['fastest_route']['route_nodes'])} nodes  |  "
-        f"{report['fastest_shade_pct']:.1f}% shade",
-        "",
-        f"Shade-aware route: {report['shaded_route']['route_length_m']:.1f} m  |  "
-        f"{len(report['shaded_route']['route_nodes'])} nodes  |  "
-        f"{report['shaded_shade_pct']:.1f}% shade",
-    ]
-
-    ax.text(
-        0.01, 0.01,
-        "\n".join(stats),
-        transform=ax.transAxes,
-        fontsize=9,
-        verticalalignment="bottom",
-        bbox=dict(boxstyle="round,pad=0.4", facecolor="white", alpha=0.8, edgecolor="none"),
-    )
-
-    plt.show()
-
-
-if __name__ == "__main__":
-    main()
+    fig, _ = routing.plot_shadow_route_report(report)
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", bbox_inches="tight")
+    plt.close(fig)
+    return Response(content=buf.getvalue(), media_type="image/png")

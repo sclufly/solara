@@ -23,7 +23,6 @@ def plot_shadow_route_report(report: dict) -> tuple[plt.Figure, plt.Axes]:
 
     grid, transform = report["shadow_grid"], report["shadow_transform"]
     if grid is not None:
-        # draw the shadow grid routing used
         h, w = grid.shape
         extent = (transform.c, transform.c + w * transform.a, transform.f + h * transform.e, transform.f)
         ax.imshow(grid, extent=extent, cmap=ListedColormap([(0, 0, 0, 0), (0.055, 0.196, 0.42, 0.35)]),

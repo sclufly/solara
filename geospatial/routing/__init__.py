@@ -14,3 +14,5 @@ from .shadows import (
     select_trees_and_shadows,
     sun_direction,
 )
+from .load import load_data
+from .report import compute_shadow_aware_route_report
