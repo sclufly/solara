@@ -11,6 +11,7 @@ from .shadows import (
     rasterize_shadows,
     route_shade_pct,
     select_buildings_and_shadows,
+    select_display_trees,
     select_tree_canopies,
     select_trees_and_shadows,
     sun_direction,

@@ -10,6 +10,7 @@ from .shadows import (
     rasterize_shadows,
     route_shade_pct,
     select_buildings_and_shadows,
+    select_display_trees,
     select_tree_canopies,
     select_trees_and_shadows,
     sun_direction,
@@ -52,7 +53,7 @@ def compute_shadow_aware_route_report(
     buildings, building_shadows = select_buildings_and_shadows(
         buildings_gdf, near_geoms, direction, altitude, max_shadow_distance_m, shadow_margin_m,
     )
-    trees, tree_shadows = select_trees_and_shadows(trees_gdf, near_geoms, direction, altitude, shadow_time, shadow_margin_m)
+    _, tree_shadows = select_trees_and_shadows(trees_gdf, near_geoms, direction, altitude, shadow_time, shadow_margin_m)
     shadows = np.concatenate([building_shadows, tree_shadows])
 
     grid, transform = None, None
@@ -84,6 +85,6 @@ def compute_shadow_aware_route_report(
         "shadow_transform":  transform,
         "shadow_geoms":      shadows,
         "buildings_gdf":     buildings,
-        "trees_gdf":         trees,
+        "trees_gdf":         select_display_trees(trees_gdf, near_geoms, shadow_margin_m),
         "edges_gdf":         edges_gdf[edges_gdf.geometry.intersects(display_area)],
     }

@@ -132,6 +132,15 @@ def select_trees_and_shadows(
     return local, (tree_shadows(local, direction, altitude) if len(local) else np.array([], dtype=object))
 
 
+def select_display_trees(trees: gpd.GeoDataFrame, target_geoms: np.ndarray, margin_m: float = 30.0) -> gpd.GeoDataFrame:
+    """Trees whose canopy is within margin_m of a target edge, for drawing. Year-round, unlike their shadows."""
+    if trees.empty:
+        return trees
+    max_radius = CANOPY_RADIUS_RATIO * float(trees["height"].max()) + margin_m
+    candidates = trees.iloc[trees.sindex.query(shapely.box(*shapely.total_bounds(target_geoms)).buffer(max_radius))]
+    return _within_reach(candidates, target_geoms, CANOPY_RADIUS_RATIO * candidates["height"].to_numpy(dtype=float) + margin_m)
+
+
 def select_tree_canopies(trees: gpd.GeoDataFrame, target_geoms: np.ndarray, extra_m: float = TREE_COVER_DISTANCE_M) -> np.ndarray:
     """
     Tree cover shapes that touch a target edge.

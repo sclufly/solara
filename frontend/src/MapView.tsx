@@ -11,8 +11,9 @@ import type { LngLat, RouteKey, RouteResult, Visibility } from './types'
 
 setWorkerUrl(workerUrl)
 
-const BASEMAP_STYLE = 'https://tiles.openfreemap.org/styles/bright'
+const BASEMAP_STYLE = 'https://tiles.openfreemap.org/styles/positron'
 const PITCH_3D = 50
+const ROUTE_WIDTH = 5.5
 const COVERAGE = coverage as Feature<MultiPolygon>
 const MAX_BOUNDS: [number, number, number, number] = [-79.78, 43.50, -78.98, 43.94]
 const OUTSIDE_MASK: Feature<Polygon> = {
@@ -102,7 +103,7 @@ export default function MapView({ result, start, end, visibility, is3D, onMapCli
             {ROUTE_ORDER.map((key) => (
               <Layer key={key} id={`route-${key}`} type="line" filter={['==', ['get', 'key'], key]}
                      layout={{ visibility: show(visibility[key]), 'line-cap': 'round', 'line-join': 'round' }}
-                     paint={{ 'line-color': ROUTE_COLOURS[key], 'line-width': ['get', 'width'], 'line-opacity': 0.9 }} />
+                     paint={{ 'line-color': ROUTE_COLOURS[key], 'line-width': ROUTE_WIDTH, 'line-opacity': 0.9 }} />
             ))}
           </Source>
         </>

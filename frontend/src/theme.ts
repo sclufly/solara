@@ -19,10 +19,10 @@ export const PALETTE = {
 // } as const
 
 export const ROUTE_COLOURS: Record<RouteKey, string> = {
-  nature: '#6E7F2B',
-  elevation: '#8A3A63',
-  shaded: '#3D7F7A',
-  fastest: PALETTE.orange,
+  nature: '#399B69',
+  elevation: '#8B72D6',
+  shaded: PALETTE.amber,
+  fastest: '#E87C2C',
 }
 
 export const START_COLOUR = '#4A9BE0'
