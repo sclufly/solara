@@ -3,12 +3,29 @@ import 'maplibre-gl/dist/maplibre-gl.css'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
 import { useEffect, useRef } from 'react'
 import Map, { Layer, Marker, NavigationControl, Source, type MapLayerMouseEvent, type MapRef } from 'react-map-gl/maplibre'
+import type { Feature, MultiPolygon, Polygon } from 'geojson'
+import coverage from './data/coverage.json'
+import { FinishFlagIcon, FLAG_OFFSET, PinIcon } from './MarkerIcons'
+import { END_COLOUR, PALETTE, ROUTE_COLOURS, START_COLOUR } from './theme'
 import type { LngLat, RouteKey, RouteResult, Visibility } from './types'
 
 setWorkerUrl(workerUrl)
 
-const BASEMAP_STYLE ='https://tiles.openfreemap.org/styles/positron'
+const BASEMAP_STYLE = 'https://tiles.openfreemap.org/styles/bright'
 const PITCH_3D = 50
+const COVERAGE = coverage as Feature<MultiPolygon>
+const MAX_BOUNDS: [number, number, number, number] = [-79.78, 43.50, -78.98, 43.94]
+const OUTSIDE_MASK: Feature<Polygon> = {
+  type: 'Feature',
+  properties: {},
+  geometry: {
+    type: 'Polygon',
+    coordinates: [
+      [[-180, -85], [180, -85], [180, 85], [-180, 85], [-180, -85]],
+      ...COVERAGE.geometry.coordinates.map((poly) => [...poly[0]].reverse()),
+    ],
+  },
+}
 
 export const ROUTE_ORDER: RouteKey[] = ['nature', 'elevation', 'shaded', 'fastest']
 
@@ -44,12 +61,22 @@ export default function MapView({ result, start, end, visibility, is3D, onMapCli
     <Map
       ref={mapRef}
       initialViewState={{ longitude: -79.383, latitude: 43.647, zoom: 14.5 }}
+      maxBounds={MAX_BOUNDS}
+      minZoom={10}
       mapStyle={BASEMAP_STYLE}
       style={{ width: '100%', height: '100%' }}
       onClick={handleClick}
       cursor="crosshair"
     >
       <NavigationControl position="top-right" visualizePitch />
+
+      <Source id="outside-mask" type="geojson" data={OUTSIDE_MASK}>
+        <Layer id="outside-mask" type="fill" paint={{ 'fill-color': PALETTE.ink, 'fill-opacity': 1 }} />
+      </Source>
+      <Source id="coverage" type="geojson" data={COVERAGE}>
+        <Layer id="coverage-outline" type="line"
+               paint={{ 'line-color': PALETTE.sand, 'line-opacity': 1, 'line-width': 3, 'line-dasharray': [3, 2] }} />
+      </Source>
 
       {result && (
         <>
@@ -75,16 +102,20 @@ export default function MapView({ result, start, end, visibility, is3D, onMapCli
             {ROUTE_ORDER.map((key) => (
               <Layer key={key} id={`route-${key}`} type="line" filter={['==', ['get', 'key'], key]}
                      layout={{ visibility: show(visibility[key]), 'line-cap': 'round', 'line-join': 'round' }}
-                     paint={{ 'line-color': ['get', 'color'], 'line-width': ['get', 'width'], 'line-opacity': 0.9 }} />
+                     paint={{ 'line-color': ROUTE_COLOURS[key], 'line-width': ['get', 'width'], 'line-opacity': 0.9 }} />
             ))}
           </Source>
         </>
       )}
 
-      <Marker longitude={start.lon} latitude={start.lat} color="#44ce1b" draggable
-              onDragEnd={(e) => onStartChange({ lon: e.lngLat.lng, lat: e.lngLat.lat })} />
-      <Marker longitude={end.lon} latitude={end.lat} color="#e51f1f" draggable
-              onDragEnd={(e) => onEndChange({ lon: e.lngLat.lng, lat: e.lngLat.lat })} />
+      <Marker longitude={start.lon} latitude={start.lat} anchor="bottom" draggable
+              onDragEnd={(e) => onStartChange({ lon: e.lngLat.lng, lat: e.lngLat.lat })}>
+        <PinIcon colour={START_COLOUR} />
+      </Marker>
+      <Marker longitude={end.lon} latitude={end.lat} anchor="bottom" offset={FLAG_OFFSET} draggable
+              onDragEnd={(e) => onEndChange({ lon: e.lngLat.lng, lat: e.lngLat.lat })}>
+        <FinishFlagIcon colour={END_COLOUR} />
+      </Marker>
     </Map>
   )
 }

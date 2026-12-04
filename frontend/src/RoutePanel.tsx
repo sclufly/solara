@@ -1,4 +1,5 @@
 import { ROUTE_ORDER } from './MapView'
+import { ROUTE_COLOURS } from './theme'
 import type { ContextLayer, RouteProperties, RouteResult, Visibility } from './types'
 
 const CONTEXT_LAYERS: { key: ContextLayer; label: string; swatch: string }[] = [
@@ -25,7 +26,7 @@ export default function RoutePanel({ result, visibility, onToggle }: Props) {
       {listed.map((route) => (
         <label key={route.key} className="route">
           <input type="checkbox" checked={visibility[route.key]} onChange={() => onToggle(route.key)} />
-          <span className="swatch line" style={{ background: route.color }} />
+          <span className="swatch line" style={{ background: ROUTE_COLOURS[route.key] }} />
           <span>
             <strong>{route.label}</strong>
             <span className="stats">{summary(route)}</span>

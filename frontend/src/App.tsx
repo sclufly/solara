@@ -1,8 +1,10 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import './App.css'
 import ErrorBoundary from './ErrorBoundary'
 import MapView from './MapView'
 import RoutePanel from './RoutePanel'
+import { FinishFlagIcon, PinIcon } from './MarkerIcons'
+import { END_COLOUR, START_COLOUR } from './theme'
 import type { LngLat, RouteResult, Visibility } from './types'
 
 // reference points from geospatial/main.py
@@ -70,8 +72,8 @@ function App() {
           Click the map to set the <strong>{nextClick}</strong> point, or drag the markers.
         </p>
 
-        <PointInput label="Start" colour="#44ce1b" point={start} onChange={setStart} />
-        <PointInput label="End" colour="#e51f1f" point={end} onChange={setEnd} />
+        <PointInput label="Start" icon={<PinIcon colour={START_COLOUR} height={18} className="legend-icon" />} point={start} onChange={setStart} />
+        <PointInput label="End" icon={<FinishFlagIcon colour={END_COLOUR} height={18} className="legend-icon" />} point={end} onChange={setEnd} />
 
         <details>
           <summary>Preset locations</summary>
@@ -120,15 +122,15 @@ function App() {
   )
 }
 
-function PointInput({ label, colour, point, onChange }: {
+function PointInput({ label, icon, point, onChange }: {
   label: string
-  colour: string
+  icon: ReactNode
   point: LngLat
   onChange: (point: LngLat) => void
 }) {
   return (
     <fieldset className="point">
-      <legend><span className="dot" style={{ background: colour }} /> {label}</legend>
+      <legend>{icon} {label}</legend>
       lat <input type="number" step="any" value={round(point.lat)} onChange={(e) => onChange({ ...point, lat: Number(e.target.value) })} />
       lon <input type="number" step="any" value={round(point.lon)} onChange={(e) => onChange({ ...point, lon: Number(e.target.value) })} />
     </fieldset>
